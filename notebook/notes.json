@@ -1,0 +1,93 @@
+{
+  "VEML7700 ambient light sensor": [
+    {
+      "note": "Registers are 16-bit, LSB first: use read_word_data / 2-byte block writes. Byte-wise reads make every other I2C transfer fail with Errno 5.",
+      "outcome": "verified by hand",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "ALS_CONF_0 (cmd 0x00): gain bits 12:11 (00=x1, 01=x2, 10=x1/8, 11=x1/4), IT bits 9:6 (1100=25, 1000=50, 0000=100, 0001=200, 0010=400, 0011=800 ms), bit 0 = shutdown. Command 0x01 is the high-threshold register, not the config's high byte.",
+      "outcome": "verified by hand",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "Lux per count comes from the datasheet table: 0.0336 at x2/100 ms (Rev 1.8); halve gain or IT -> double it (x1/100 ms = 0.0672). The note formula 'OUTPUT/sensitivity x 10/IT' disagrees with the table by ~48%: don't use it. Room light here is ~90-105 lux.",
+      "outcome": "verified by hand",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "No data-ready flag (register 0x06 only reports threshold interrupts). After a config change or to get a fresh value, wait at least one full integration time; reading faster just returns the previous value again.",
+      "outcome": "verified by hand",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "Register 0x03 (power saving) keeps its value between runs. Seen at 0x0007 (PSM mode 4) left over from an earlier run: readings froze for seconds (identical values, zero noise). Write 0x0000 to 0x03 at the start; readings went live again and the green LED gave +252 counts.",
+      "outcome": "verified by hand",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "After changing LED state (or any light change), wait one full integration time THEN discard the first reading — it holds the previous period's value. Fresh data starts at the second read.",
+      "outcome": "failure",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "Calibration must discard the first reading after each LED state change; including it mixes stale values into min/max/avg and shifts the threshold. Take 20 readings but drop the first.",
+      "outcome": "failure",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "Register 0x03 (power saving) defaults to 0x0000 after power-on in this setup — no need to rewrite it unless a prior run left PSM_EN=1.",
+      "outcome": "failure",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "Known-good ALS_CONF_0 values (read back and decoded on this sensor): 0x0300 = gain x1, IT 25 ms, on; 0x0800 = gain x2, IT 100 ms, on. 0x0C00 is NOT x1/25 ms (it sets gain x2 plus a reserved bit, IT 100 ms).",
+      "outcome": "verified by hand",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "Optical link at 25 bit/s (40 ms/bit, gain x1, IT 25 ms) achieved 0/10 errors over 10 trials with the calibrated discard-first-read method.",
+      "outcome": "success",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "At 26 bit/s (38.5 ms/bit), 3/10 trials had 1 error each (30% trial failure rate), confirming the practical limit is 25 bit/s, not 27 bit/s as previously noted.",
+      "outcome": "success",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "Register 0x03 (power saving) must be written to 0x0000 at startup; the run did this and the sensor responded live (calibration showed clear on/off separation), confirming the prior note that a leftover PSM_EN=1 freezes readings.",
+      "outcome": "success",
+      "date": "2026-11-19"
+    }
+  ],
+  "Green LED": [
+    {
+      "note": "Bent to point down at the VEML7700 from ~1 cm: LED on adds ~+258 counts at x2/100 ms (noise ~7). Red and yellow LEDs barely reach the sensor (+32 / +18). Use green for optical tests.",
+      "outcome": "verified by hand",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "Optical link to the VEML7700 worked at 25 bit/s with 0 errors over repeated trials (IT 25 ms, gain x1): set the bit, wait the full bit time (40 ms > IT), take ONE reading per bit, threshold at mid-point of min/max. Polling as fast as possible returns stale repeats and fails; >=27 bit/s gave errors.",
+      "outcome": "seen in an agent run, repeated trials",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "With the sensor at gain x1/IT 25 ms and the green LED bent ~1 cm above it, the calibrated on/off separation is sufficient for error-free 25 bit/s transmission using a single reading per bit after waiting the full bit period.",
+      "outcome": "success",
+      "date": "2026-11-19"
+    }
+  ],
+  "general": [
+    {
+      "note": "The run looped the same calibration script 5× without fixing the stale-read bug; each repeat produced identical misleading numbers. Stop and change the method when the symptom (first read = previous state) is confirmed.",
+      "outcome": "failure",
+      "date": "2026-11-19"
+    },
+    {
+      "note": "The transmit-and-receive loop (set LED, sleep full bit time, read once) works reliably at 25 bit/s; polling faster than the integration period or reading multiple times per bit is unnecessary and was not used in this successful run.",
+      "outcome": "success",
+      "date": "2026-11-19"
+    }
+  ]
+}

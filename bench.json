@@ -1,0 +1,77 @@
+{
+  "board": "Raspberry Pi 4 Model B, Raspberry Pi OS, Python 3",
+  "python_libs": [
+    "gpiozero",
+    "smbus2"
+  ],
+  "notes": [
+    "The Pi has no internet access: don't pip/apt install anything.",
+    "Pins are BCM GPIO numbers. Logic is 3.3 V."
+  ],
+  "parts": [
+    {
+      "name": "Green LED",
+      "kind": "output",
+      "gpio": 17,
+      "notes": "330 ohm resistor to GND, active high"
+    },
+    {
+      "name": "Red LED",
+      "kind": "output",
+      "gpio": 27,
+      "notes": "330 ohm resistor to GND, active high"
+    },
+    {
+      "name": "Yellow LED",
+      "kind": "output",
+      "gpio": 24,
+      "notes": "330 ohm resistor to GND, active high"
+    },
+    {
+      "name": "VEML7700 ambient light sensor",
+      "kind": "i2c",
+      "bus": 1,
+      "address": "0x10",
+      "notes": "Adafruit breakout, powered from 3.3 V",
+      "reset": [
+        {
+          "reg": "0x00",
+          "data": [
+            1,
+            0
+          ],
+          "_why": "ALS_CONF_0 power-on default 0x0001 (shut down)"
+        },
+        {
+          "reg": "0x01",
+          "data": [
+            0,
+            0
+          ],
+          "_why": "high threshold"
+        },
+        {
+          "reg": "0x02",
+          "data": [
+            0,
+            0
+          ],
+          "_why": "low threshold"
+        },
+        {
+          "reg": "0x03",
+          "data": [
+            0,
+            0
+          ],
+          "_why": "power saving off (a leftover 0x0007 froze readings)"
+        }
+      ]
+    }
+  ],
+  "examples": [
+    "Blink the green LED on GPIO17 three times",
+    "Read the light level from the VEML7700 sensor in lux",
+    "Turn on the yellow LED on GPIO24 when it gets dark"
+  ]
+}

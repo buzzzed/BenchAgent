@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BenchAgent</title>
+  <style>
+    :root {
+      --bg: #0d1117; --panel: #161b22; --border: #30363d;
+      --text: #e6edf3; --muted: #8b949e;
+      --blue: #58a6ff; --green: #3fb950; --red: #f85149; --yellow: #d29922;
+      --code-bg: #010409;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 18px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 960px; margin: 0 auto; padding: 24px 16px 80px; }
+
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 2.2rem; letter-spacing: -.02em; }
+    .tagline { margin: 2px 0 0; color: var(--muted); }
+
+    .status { padding: 6px 16px; border-radius: 999px; font-weight: 700; border: 2px solid currentColor; }
+    .status.idle    { color: var(--muted); }
+    .status.running { color: var(--yellow); }
+    .status.success { color: var(--green); }
+    .status.failed  { color: var(--red); }
+
+    .controls { margin-top: 24px; display: grid; gap: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input, select, button { font: inherit; color: var(--text); border-radius: 8px; }
+    input, select { background: var(--panel); border: 1px solid var(--border); padding: 10px 14px; }
+    input { flex: 1; min-width: 0; }
+    select { flex: 1; min-width: 0; max-width: 360px; }
+    button { border: 1px solid var(--border); background: var(--panel); padding: 10px 18px; cursor: pointer; }
+    button:hover:not(:disabled) { border-color: var(--blue); }
+    button:disabled { opacity: .45; cursor: default; }
+    button.primary { background: var(--blue); border-color: var(--blue); color: #0d1117; font-weight: 700; }
+    .example { font-size: .85rem; padding: 6px 12px; color: var(--muted); }
+    .row-label { color: var(--muted); font-size: .85rem; }
+
+    #feed { margin-top: 28px; display: grid; gap: 12px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; }
+    .card-label { font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px; display: flex; align-items: center; gap: 10px; }
+    pre { margin: 0; padding: 12px 14px; background: var(--code-bg); border-radius: 8px; overflow-x: auto;
+          font: 15px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+
+    .thought { background: none; border-style: dashed; color: var(--muted); font-style: italic; }
+    .search { display: flex; align-items: center; gap: 12px; color: var(--blue); }
+    .search svg { flex: none; }
+    .stderr { color: var(--red); margin-top: 8px; }
+    .badge { padding: 2px 10px; border-radius: 999px; font-size: .75rem; letter-spacing: .04em; color: #0d1117; }
+    .badge.ok { background: var(--green); }
+    .badge.bad { background: var(--red); }
+    .empty { color: var(--muted); font-style: italic; }
+
+    .done, .error { padding: 22px 24px; border-width: 2px; }
+    .result-title { font-size: 1.5rem; font-weight: 700; }
+    .result-body { margin-top: 12px; color: var(--text); font-size: 1rem; line-height: 1.55; white-space: pre-wrap; }
+    .result-body strong { color: inherit; }
+    .done  { border-color: var(--green); color: var(--green); background: rgba(63, 185, 80, .1); }
+    .error { border-color: var(--red); color: var(--red); background: rgba(248, 81, 73, .1); }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>BenchAgent</h1>
+      <p class="tagline">An AI agent that debugs real hardware</p>
+    </div>
+    <div id="status" class="status idle">Idle</div>
+  </header>
+
+  <section class="controls">
+    <form id="run-form" class="row">
+      <input id="goal" placeholder="What should the hardware do?" required>
+      <button id="run-btn" class="primary">Run</button>
+    </form>
+    <div class="row" id="examples">
+      <span class="row-label">Try:</span>
+    </div>
+    <div class="row">
+      <span class="row-label">Bench:</span>
+      <span id="parts" class="row-label">Loading…</span>
+    </div>
+    <div class="row">
+      <span class="row-label">Replay:</span>
+      <select id="replays"><option>Loading…</option></select>
+      <button id="play-btn" type="button" disabled>Play</button>
+    </div>
+  </section>
+
+  <section id="feed"></section>
+</main>
+
+<script>
+const TOKEN = "__RUN_TOKEN__";  // filled in by the server; /run and /replay require it
+const $ = (id) => document.getElementById(id);
+const feed = $("feed"), statusEl = $("status"), goalEl = $("goal");
+const runBtn = $("run-btn"), playBtn = $("play-btn"), replaysEl = $("replays");
+let source = null;  // the open EventSource, if any
+let hasReplays = false;
+
+$("run-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  start("/run?token=" + TOKEN + "&goal=" + encodeURIComponent(goalEl.value.trim()));
+});
+playBtn.addEventListener("click", () => start("/replay?token=" + TOKEN + "&name=" + encodeURIComponent(replaysEl.value)));
+
+loadBench();
+loadReplays();
+
+async function loadBench() {
+  try {
+    const bench = await (await fetch("/bench")).json();
+    for (const goal of bench.examples) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "example"; b.textContent = goal;
+      b.addEventListener("click", () => { goalEl.value = goal; goalEl.focus(); });
+      $("examples").append(b);
+    }
+    $("parts").textContent = bench.parts.map((p) => p.name + (p.gpio !== undefined ? ` (GPIO${p.gpio})` : p.address ? ` (${p.address})` : "")).join(" · ");
+  } catch {
+    $("parts").textContent = "Couldn't load bench.json";
+  }
+}
+
+async function loadReplays() {
+  try {
+    const names = await (await fetch("/replays")).json();
+    replaysEl.replaceChildren(...names.map((n) => new Option(n.replace(/^demo_|\.json$/g, "").replace(/_/g, " "), n)));
+    hasReplays = names.length > 0;
+    if (!hasReplays) replaysEl.append(new Option("No saved runs"));
+    playBtn.disabled = !hasReplays;
+  } catch {
+    replaysEl.replaceChildren(new Option("Couldn't load replays"));
+  }
+}
+
+function start(url) {
+  feed.replaceChildren();
+  setStatus("running", "Running");
+  setBusy(true);
+  let finished = false;
+
+  source = new EventSource(url);
+  source.onmessage = (msg) => {
+    const event = JSON.parse(msg.data);
+    if (event.type === "end") { stop(); return; }  // live runs send this after the notebook update
+    feed.append(card(event));
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    if (event.type === "done" || event.type === "error") {
+      finished = true;
+      setStatus(event.type === "done" ? "success" : "failed", event.type === "done" ? "Success" : "Failed");
+    }
+  };
+  // EventSource auto-reconnects when the stream ends, which would restart the agent,
+  // so any error/close is final. A 409 (Pi busy) also lands here, before any events arrive.
+  source.onerror = () => {
+    if (finished) { stop(); return; }  // stream closed after the result (e.g. a replay): just close
+    const msg = feed.children.length
+      ? "Connection lost before the run finished"
+      : "Couldn't start: another run may be in progress, or the server is down";
+    feed.append(card({ type: "error", data: msg }));
+    setStatus("failed", "Failed");
+    stop();
+  };
+}
+
+function stop() {
+  source?.close();
+  source = null;
+  setBusy(false);
+}
+
+function setBusy(busy) {
+  runBtn.disabled = busy;
+  playBtn.disabled = busy || !hasReplays;
+}
+
+function setStatus(cls, text) {
+  statusEl.className = "status " + cls;
+  statusEl.textContent = text;
+}
+
+// Build one feed card. All agent text goes in via textContent, so it can't inject HTML.
+function card({ type, data }) {
+  const el = div("card " + type);
+  const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+
+  if (type === "thought") {
+    el.textContent = text;
+  } else if (type === "search") {
+    const d = typeof data === "object" && data ? data : { part: text };
+    const head = div("search");
+    head.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>';
+    head.append(span(d.question ? `Asked the ${d.part} datasheet: ${d.question}` : `Looked up the ${d.part} datasheet`));
+    el.classList.remove("search");
+    el.append(head);
+    const body = d.answer || d.summary || d.error;
+    if (body) { const details = document.createElement("details"); details.append(document.createElement("summary"), pre(body)); details.firstChild.textContent = "Show what it found"; el.append(details); }
+  } else if (type === "code") {
+    el.append(label("Code"), pre(text));
+  } else if (type === "run") {
+    el.append(runBody(data));
+  } else if (type === "notes") {
+    el.append(label("Saved to lab notebook"));
+    const list = document.createElement("ul");
+    for (const note of Array.isArray(data) ? data : [text]) { const li = document.createElement("li"); li.textContent = note; list.append(li); }
+    el.append(list);
+  } else if (type === "done" || type === "error") {
+    // First line is the headline; the rest is the report, with line breaks kept and **bold** shown as bold.
+    const [first, ...rest] = text.trim().split("\n");
+    el.append(div("result-title", (type === "done" ? "✓ " : "✗ ") + first.replace(/\*\*/g, "")));
+    if (rest.join("").trim()) el.append(withBold(div("result-body"), rest.join("\n").trim()));
+  } else {
+    el.append(label(type), pre(text));
+  }
+  return el;
+}
+
+function runBody(d) {
+  const frag = document.createDocumentFragment();
+  if (typeof d !== "object" || d === null) d = { stdout: String(d) };
+  const head = label("Ran on Pi");
+  if ("exit_code" in d) {
+    const badge = span(d.timed_out ? "timed out" : `exit ${d.exit_code}`);
+    badge.className = "badge " + (d.exit_code === 0 && !d.timed_out ? "ok" : "bad");
+    head.append(badge);
+  }
+  frag.append(head);
+  if (d.stdout) frag.append(pre(d.stdout));
+  if (d.stderr) { const e = pre(d.stderr); e.classList.add("stderr"); frag.append(e); }
+  if (!d.stdout && !d.stderr) frag.append(div("empty", "(no output)"));
+  return frag;
+}
+
+// Adds text to el, turning **x** into <strong>x</strong>. Built from text nodes, so agent text can't inject HTML.
+function withBold(el, text) {
+  text.split(/\*\*(.+?)\*\*/g).forEach((part, i) => {
+    if (i % 2) { const s = document.createElement("strong"); s.textContent = part; el.append(s); }
+    else el.append(document.createTextNode(part));
+  });
+  return el;
+}
+function div(cls, text = "") { const el = document.createElement("div"); el.className = cls; el.textContent = text; return el; }
+function span(text) { const el = document.createElement("span"); el.textContent = text; return el; }
+function pre(text) { const el = document.createElement("pre"); el.textContent = text; return el; }
+function label(text) { return div("card-label", text); }
+</script>
+</body>
+</html>

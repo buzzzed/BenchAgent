@@ -1,0 +1,7 @@
+# Runs on your laptop. The Pi only needs gpiozero and smbus2.
+fastapi
+uvicorn
+paramiko
+python-dotenv
+openai
+tavily-python
